@@ -10,11 +10,12 @@
 // An admin edit therefore shows within about a minute even behind a CDN.
 // Versioned assets and image variants are immutable (see static.js).
 import { createHash } from 'node:crypto';
-import { buildTourPage, buildExperiencesPage, buildHomePage } from './pagemodels.js';
+import { buildTourPage, buildExperiencesPage, buildHomePage, buildOrganizationsPage } from './pagemodels.js';
 import { assetVersion, sharedModuleUrls } from './static.js';
 import { renderTourPage, renderNotFoundPage, ogImageUrl, metaDescription } from '../deploy/assets/js/shared/pages/tour.js';
 import { renderExperiencesPage, canonicalUrl as experiencesCanonical, isIndexable, metaDescription as experiencesMetaDesc } from '../deploy/assets/js/shared/pages/experiences.js';
 import { renderHomePage } from '../deploy/assets/js/shared/pages/home.js';
+import { renderOrganizationsPage } from '../deploy/assets/js/shared/pages/organizations.js';
 
 export const PAGE_CACHE_CONTROL = 'public, max-age=60, stale-while-revalidate=300';
 // Shared modules tour-island.js imports; only these go in the page's import map.
@@ -68,6 +69,17 @@ export function renderExperiencesDocument(params = {}) {
 export function renderHomeDocument() {
   const page = buildHomePage();
   const body = renderHomePage(page, { assets: assets() });
+  return { status: 200, body };
+}
+
+/** { status, body } for /organizations. */
+export function renderOrganizationsDocument() {
+  const page = buildOrganizationsPage();
+  const origin = siteOrigin();
+  const body = renderOrganizationsPage(page, {
+    assets: assets(),
+    canonical: `${origin}/organizations`
+  });
   return { status: 200, body };
 }
 

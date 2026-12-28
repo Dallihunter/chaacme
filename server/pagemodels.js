@@ -208,6 +208,15 @@ export function buildHomePage() {
   return { categories, cards };
 }
 
+/** GET /api/pages/organizations — static content for the /organizations page. */
+export function buildOrganizationsPage() {
+  const settings = db.getSiteSettings(['org_page_headline', 'org_page_body']);
+  return {
+    headline: settings.org_page_headline || 'سفرهای گروهی و سازمانی',
+    body: settings.org_page_body || ''
+  };
+}
+
 /** GET /api/pages/tour/:slug — null when the tour does not exist or is not public. */
 export function buildTourPage(slug) {
   const t = db.getTourDetail(slug);

@@ -2,7 +2,7 @@ import * as db from './db.js';
 import * as auth from './auth.js';
 import * as adminAuth from './adminAuth.js';
 import * as zarinpal from './zarinpal.js';
-import { buildTourPage, buildExperiencesPage } from './pagemodels.js';
+import { buildTourPage, buildExperiencesPage, buildOrganizationsPage } from './pagemodels.js';
 import { PAGE_CACHE_CONTROL } from './render.js';
 import { handleUpload, deleteUploadedFile, handlePendingHostUpload, pendingUploadExists, movePendingUpload, sendPendingUpload } from './upload.js';
 import {
@@ -10,7 +10,7 @@ import {
   normalisePhone, validateProfile, validateReview, validatePassword,
   validateHostProfile, validateHostApplication, validateHostMedia, validateUserName,
   isValidHostSlug, validateEditionDates, validateRevision, validateProposal, isPendingPathFor,
-  validateTourEditorial, validateCategory
+  validateTourEditorial, validateCategory, validateOrgRequest
 } from './util.js';
 
 function bearerOrCookieToken(req) {
@@ -97,6 +97,33 @@ export async function handleApi(req, res, url) {
 
   if (path === '/api/categories' && method === 'GET') {
     return json(res, 200, { categories: db.listVisibleCategoriesWithTours() }, { 'cache-control': PAGE_CACHE_CONTROL });
+  }
+
+  if (path === '/api/pages/organizations' && method === 'GET') {
+    return json(res, 200, { page: buildOrganizationsPage() }, { 'cache-control': PAGE_CACHE_CONTROL });
+  }
+
+  // --- org requests (public) --------------------------------------------
+
+  if (path === '/api/org-requests' && method === 'POST') {
+    const user = currentUser(req); // optional: anonymous submissions allowed
+    if (!allow(`org-req:ip:${hashIp(clientIp(req))}`, 5, 60 * 60 * 1000)) {
+      return json(res, 429, { error: 'rate_limited' });
+    }
+    const body = await readJson(req);
+    if (!body.ok) return json(res, 400, { error: body.error });
+    const check = validateOrgRequest(body.value);
+    if (!check.ok) return json(res, 422, { error: 'validation_failed', fields: check.errors });
+    const req_ = db.createOrgRequest({ userId: user ? user.id : null, ...check.value });
+    return json(res, 201, { ok: true, id: req_.id });
+  }
+
+  // --- account: my org requests -----------------------------------------
+
+  if (path === '/api/me/org-requests' && method === 'GET') {
+    const user = requireUser(req, res);
+    if (!user) return;
+    return json(res, 200, { requests: db.listOrgRequestsByUser(user.id) });
   }
 
   if ((m = new RegExp(`^/api/tours/${ID}$`).exec(path)) && method === 'GET') {
@@ -964,6 +991,41 @@ export async function handleApi(req, res, url) {
         return json(res, 422, { error: 'validation_failed', fields: { ids: 'invalid' } });
       db.reorderCategories(ids.map(Number));
       return json(res, 200, { ok: true });
+    }
+
+    // --- admin: org requests ----------------------------------------------
+
+    if (path === '/api/admin/org-requests' && method === 'GET') {
+      const { status: s, limit: l, offset: o } = Object.fromEntries(url.searchParams.entries());
+      const limit = Math.min(Number(l) || 50, 200);
+      const offset = Number(o) || 0;
+      const validStatus = ['new', 'contacted', 'closed'];
+      const status = validStatus.includes(s) ? s : null;
+      return json(res, 200, { requests: db.listOrgRequestsAdmin({ status, limit, offset }) });
+    }
+
+    if ((m = new RegExp(`^/api/admin/org-requests/${NUM}$`).exec(path)) && method === 'GET') {
+      const req_ = db.getOrgRequest(Number(m[1]));
+      if (!req_) return json(res, 404, { error: 'not_found' });
+      const events = db.listOrgRequestEvents(req_.id);
+      return json(res, 200, { request: req_, events });
+    }
+
+    if ((m = new RegExp(`^/api/admin/org-requests/${NUM}$`).exec(path)) && method === 'PUT') {
+      const id = Number(m[1]);
+      const body = await readJson(req);
+      if (!body.ok) return json(res, 400, { error: body.error });
+      const { status, adminNote } = body.value;
+      const validStatus = ['new', 'contacted', 'closed'];
+      if (status && !validStatus.includes(status))
+        return json(res, 422, { error: 'validation_failed', fields: { status: 'value' } });
+      const existing = db.getOrgRequest(id);
+      if (!existing) return json(res, 404, { error: 'not_found' });
+      const updated = db.updateOrgRequestAdmin(id, { status, adminNote });
+      if (status && status !== existing.status) {
+        db.addOrgRequestEvent(id, { actor: 'admin', eventType: 'status_change', note: `${existing.status} → ${status}` });
+      }
+      return json(res, 200, { request: updated });
     }
 
     // --- admin: tour order ------------------------------------------------

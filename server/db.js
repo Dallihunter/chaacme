@@ -2147,3 +2147,87 @@ export function listOpenEditionMonths() {
   ).all();
   return rows.map((r) => r.month);
 }
+
+// --- org requests --------------------------------------------------------
+
+function orgRequestRow(r) {
+  return {
+    id: r.id,
+    userId: r.user_id ?? null,
+    orgName: r.org_name,
+    contactName: r.contact_name,
+    contactPhone: r.contact_phone,
+    headCount: r.head_count ?? null,
+    message: r.message ?? null,
+    status: r.status,
+    adminNote: r.admin_note ?? null,
+    createdAt: r.created_at
+  };
+}
+
+export function createOrgRequest({ userId, orgName, contactName, contactPhone, headCount, message }) {
+  const info = db.prepare(
+    `INSERT INTO org_requests (user_id, org_name, contact_name, contact_phone, head_count, message)
+     VALUES (?, ?, ?, ?, ?, ?)`
+  ).run(userId ?? null, orgName, contactName, contactPhone, headCount ?? null, message ?? null);
+  return orgRequestRow(db.prepare('SELECT * FROM org_requests WHERE id = ?').get(Number(info.lastInsertRowid)));
+}
+
+export function listOrgRequestsByUser(userId) {
+  return db.prepare('SELECT * FROM org_requests WHERE user_id = ? ORDER BY created_at DESC')
+    .all(userId).map(orgRequestRow);
+}
+
+export function getOrgRequest(id) {
+  const r = db.prepare('SELECT * FROM org_requests WHERE id = ?').get(id);
+  return r ? orgRequestRow(r) : null;
+}
+
+export function listOrgRequestsAdmin({ status, limit = 50, offset = 0 } = {}) {
+  const clauses = [];
+  const params = [];
+  if (status) { clauses.push('status = ?'); params.push(status); }
+  const where = clauses.length ? `WHERE ${clauses.join(' AND ')}` : '';
+  const rows = db.prepare(
+    `SELECT * FROM org_requests ${where} ORDER BY created_at DESC LIMIT ? OFFSET ?`
+  ).all(...params, limit, offset);
+  return rows.map(orgRequestRow);
+}
+
+export function updateOrgRequestAdmin(id, { status, adminNote }) {
+  const r = db.prepare('SELECT * FROM org_requests WHERE id = ?').get(id);
+  if (!r) return null;
+  db.prepare(
+    `UPDATE org_requests SET status = ?, admin_note = ?, updated_at = datetime('now') WHERE id = ?`
+  ).run(status ?? r.status, adminNote === undefined ? r.admin_note : adminNote, id);
+  return orgRequestRow(db.prepare('SELECT * FROM org_requests WHERE id = ?').get(id));
+}
+
+export function addOrgRequestEvent(orgRequestId, { actor, eventType, note }) {
+  db.prepare(
+    'INSERT INTO org_request_events (org_request_id, actor, event_type, note) VALUES (?, ?, ?, ?)'
+  ).run(orgRequestId, actor ?? 'admin', eventType, note ?? null);
+}
+
+export function listOrgRequestEvents(orgRequestId) {
+  return db.prepare(
+    'SELECT * FROM org_request_events WHERE org_request_id = ? ORDER BY created_at'
+  ).all(orgRequestId);
+}
+
+// --- site_settings -------------------------------------------------------
+
+export function getSiteSettings(keys) {
+  if (!keys.length) return {};
+  const rows = db.prepare(
+    `SELECT key, value FROM site_settings WHERE key IN (${keys.map(() => '?').join(',')})`
+  ).all(...keys);
+  return Object.fromEntries(rows.map((r) => [r.key, r.value]));
+}
+
+export function setSiteSetting(key, value) {
+  db.prepare(
+    `INSERT INTO site_settings (key, value) VALUES (?, ?)
+     ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = datetime('now')`
+  ).run(key, value);
+}

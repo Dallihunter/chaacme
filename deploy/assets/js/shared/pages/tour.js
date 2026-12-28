@@ -172,6 +172,7 @@ function bookingCard(page) {
     ${notice({ tone: 'error', hidden: true })}
     <button type="submit" class="ck-btn ck-btn--primary ck-btn--block tp-book__cta" data-submit>رزرو این تجربه</button>
     <p class="tp-book__fine">${fine}</p>
+    <p class="tp-book__org"><a href="/organizations">سفر گروهی یا سازمانی دارید؟</a></p>
   </form>`;
 }
 

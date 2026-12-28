@@ -950,6 +950,40 @@ export function validateTourEditorial(input) {
   return { ok: true, value };
 }
 
+// --- org requests --------------------------------------------------------
+
+export function validateOrgRequest(input) {
+  const errors = {};
+  const value = {};
+
+  const orgName = str(input.orgName);
+  if (!orgName || orgName.length > 120) errors.orgName = orgName ? 'length' : 'required';
+  else value.orgName = orgName;
+
+  const contactName = str(input.contactName);
+  if (!contactName || contactName.length > 80) errors.contactName = contactName ? 'length' : 'required';
+  else value.contactName = contactName;
+
+  const contactPhone = normalisePhone(input.contactPhone);
+  if (!contactPhone) errors.contactPhone = 'format';
+  else value.contactPhone = contactPhone;
+
+  if (input.headCount != null) {
+    const n = Number(input.headCount);
+    if (!Number.isInteger(n) || n < 1 || n > 10000) errors.headCount = 'range';
+    else value.headCount = n;
+  }
+
+  if (input.message != null) {
+    const m = str(input.message);
+    if (m.length > 2000) errors.message = 'length';
+    else if (m) value.message = m;
+  }
+
+  if (Object.keys(errors).length) return { ok: false, errors };
+  return { ok: true, value };
+}
+
 // --- categories ----------------------------------------------------------
 
 /** Category slug: lowercase, digits, hyphens, 2–40 chars. Same format as tour ids. */

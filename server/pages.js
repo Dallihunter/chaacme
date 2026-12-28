@@ -1,6 +1,6 @@
 import { readFileSync, statSync } from 'node:fs';
 import { getTourDetail } from './db.js';
-import { renderTourDocument, renderExperiencesDocument, renderHomeDocument, sendDocument } from './render.js';
+import { renderTourDocument, renderExperiencesDocument, renderHomeDocument, renderOrganizationsDocument, sendDocument } from './render.js';
 
 // /tour/<slug> is rendered by the server as a full HTML page (render.js: view
 // model -> shared templates), so crawlers and visitors without JavaScript get
@@ -95,6 +95,20 @@ export function handleExperiencesPage(req, res, url) {
     return true;
   } catch (err) {
     console.error('[chaacme-platform] experiences page render failed', err);
+    if (!res.headersSent) { res.writeHead(500); res.end(); }
+    return true;
+  }
+}
+
+/** Returns true when it handled the request. */
+export function handleOrganizationsPage(req, res, url) {
+  if (req.method !== 'GET' && req.method !== 'HEAD') return false;
+  if (url.pathname !== '/organizations' && url.pathname !== '/organizations/') return false;
+  try {
+    sendDocument(req, res, renderOrganizationsDocument());
+    return true;
+  } catch (err) {
+    console.error('[chaacme-platform] organizations page render failed', err);
     if (!res.headersSent) { res.writeHead(500); res.end(); }
     return true;
   }
