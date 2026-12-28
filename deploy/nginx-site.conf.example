@@ -1,0 +1,46 @@
+# nginx proxy rules for the server-rendered public pages.
+# Copy the relevant location blocks into your server{} context.
+# Replace 127.0.0.1:3100 with the actual upstream address if different.
+
+upstream chaacme_node {
+  server 127.0.0.1:3100;
+  keepalive 8;
+}
+
+# Canonical trailing-slash redirects — do these BEFORE the proxy locations.
+# /experiences/  →  /experiences
+location = /experiences/ {
+  return 301 /experiences;
+}
+# /organizations/  →  /organizations  (Part B)
+location = /organizations/ {
+  return 301 /organizations;
+}
+
+# Server-rendered listing page
+location = /experiences {
+  proxy_pass http://chaacme_node;
+  proxy_set_header Host $host;
+  proxy_set_header X-Real-IP $remote_addr;
+  proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+  proxy_set_header X-Forwarded-Proto $scheme;
+  proxy_read_timeout 30s;
+  add_header Cache-Control "public, max-age=60, stale-while-revalidate=300";
+}
+
+# Server-rendered home page
+location = / {
+  proxy_pass http://chaacme_node;
+  proxy_set_header Host $host;
+  proxy_set_header X-Real-IP $remote_addr;
+  proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+  proxy_set_header X-Forwarded-Proto $scheme;
+  proxy_read_timeout 30s;
+  add_header Cache-Control "public, max-age=60, stale-while-revalidate=300";
+}
+
+# Organizations page (Part B — add when branch is merged)
+# location = /organizations {
+#   proxy_pass http://chaacme_node;
+#   ...
+# }

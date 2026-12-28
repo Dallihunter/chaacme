@@ -51,7 +51,7 @@ function hero(page) {
     ${rest.map((img, i) => html`<a hidden href="${img.path}" data-lb data-lb-src="${(img.variants[img.variants.length - 1] || {}).url || img.path}" data-lb-alt="${altOf(img, `${page.name} — عکس ${toFaDigits(MAX_MOSAIC + i + 1)}`)}" data-lb-caption="${img.caption || ''}">${altOf(img, page.name)}</a>`)}
     ${imgs.length > 1 ? html`<a class="tp-hero__all" href="${imgs[0].path}" data-lb-open>همهٔ عکس‌ها (${toFaDigits(imgs.length)})</a>` : ''}
     <div class="tp-hero__tools">
-      <a class="tp-hero__btn" href="/" aria-label="بازگشت"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 18l6-6-6-6"></path></svg></a>
+      <a class="tp-hero__btn" href="/experiences" aria-label="بازگشت"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 18l6-6-6-6"></path></svg></a>
       <button class="tp-hero__btn" type="button" aria-label="اشتراک‌گذاری" data-share hidden><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v13"></path><path d="M7 8l5-5 5 5"></path><path d="M5 14v5a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-5"></path></svg></button>
     </div>
     ${imgs.length > 1 ? html`<span class="tp-hero__count" aria-hidden="true">${toFaDigits(1)} / ${toFaDigits(imgs.length)}</span>` : ''}
@@ -71,7 +71,7 @@ function titleBlock(page) {
     ['سطح', page.level]
   ].filter(([, v]) => v);
   return html`<section class="tp-sec tp-sec--head">
-    ${page.region || page.experienceType ? html`<div class="tp-tags">${regionStamp(page.region)}${page.experienceType ? html`<span class="ck-chip">${page.experienceType}</span>` : ''}</div>` : ''}
+    ${page.region || page.experienceType || page.category ? html`<div class="tp-tags">${regionStamp(page.region)}${page.experienceType ? html`<span class="ck-chip">${page.experienceType}</span>` : ''}${page.category ? html`<a class="ck-chip ck-chip--link" href="/experiences?category=${encodeURIComponent(page.category.slug)}">${page.category.label}</a>` : ''}</div>` : ''}
     <h1 class="tp-title">${page.name}</h1>
     <p class="tp-pair">${pairing(lead ? lead.name : null, venue ? venue.name : null)}${venue && venue.region ? html`، ${venue.region}` : ''}${people ? html` · طراحی و هماهنگی: چکمه` : ''}</p>
     ${facts.length ? html`<div class="tp-facts">${facts.map(([k, v]) => html`<div class="tp-fact"><div class="tp-fact__k">${k}</div><div class="tp-fact__v">${v}</div></div>`)}</div>` : ''}
@@ -189,7 +189,8 @@ function stickyBar(page) {
 
 function related(page) {
   if (!page.related.length) return null;
-  return html`<section class="tp-related"><div class="ck-section-head"><h2>تجربه‌های دیگر</h2><a href="/">همهٔ تجربه‌ها</a></div><div class="tp-related__grid">${page.related.map(experienceCard)}</div></section>`;
+  const relHref = page.category ? `/experiences?category=${encodeURIComponent(page.category.slug)}` : '/experiences';
+  return html`<section class="tp-related"><div class="ck-section-head"><h2>تجربه‌های دیگر</h2><a href="${relHref}">همهٔ تجربه‌ها</a></div><div class="tp-related__grid">${page.related.map(experienceCard)}</div></section>`;
 }
 
 // ---------------------------------------------------------------- document
@@ -242,7 +243,7 @@ export function renderTourPage(page, { assets, canonical, ogImage, description }
   <a class="ck-skip" href="#main">پرش به محتوا</a>
   ${header({ active: 'experiences', next: `/tour/${page.slug}` })}
   <main class="tp-main" id="main">
-    <p class="tp-crumbs"><a href="/">تجربه‌ها</a> / ${page.name}</p>
+    <p class="tp-crumbs"><a href="/experiences">تجربه‌ها</a> / ${page.name}</p>
     ${hero(page)}
     <div class="tp-body">
       <article class="tp-article">
@@ -273,7 +274,7 @@ export function renderNotFoundPage({ assets }) {
   ${header({})}
   <main class="tp-main tp-404" id="main">
     ${emptyState({ title: 'این تجربه پیدا نشد', text: 'ممکن است نشانی اشتباه باشد یا این تجربه دیگر منتشر نشده باشد.' })}
-    <a class="ck-btn ck-btn--primary ck-btn--block" href="/">دیدن همهٔ تجربه‌ها</a>
+    <a class="ck-btn ck-btn--primary ck-btn--block" href="/experiences">دیدن همهٔ تجربه‌ها</a>
   </main>
   ${footer()}
 </div>`;

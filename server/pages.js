@@ -1,6 +1,6 @@
 import { readFileSync, statSync } from 'node:fs';
 import { getTourDetail } from './db.js';
-import { renderTourDocument, sendDocument } from './render.js';
+import { renderTourDocument, renderExperiencesDocument, renderHomeDocument, sendDocument } from './render.js';
 
 // /tour/<slug> is rendered by the server as a full HTML page (render.js: view
 // model -> shared templates), so crawlers and visitors without JavaScript get
@@ -83,6 +83,35 @@ export function handleTourPage(req, res, url) {
     if (res.headersSent) { res.end(); return true; }
   }
   return serveShellFallback(req, res, m);
+}
+
+/** Returns true when it handled the request. */
+export function handleExperiencesPage(req, res, url) {
+  if (req.method !== 'GET' && req.method !== 'HEAD') return false;
+  if (url.pathname !== '/experiences' && url.pathname !== '/experiences/') return false;
+  const params = Object.fromEntries(url.searchParams.entries());
+  try {
+    sendDocument(req, res, renderExperiencesDocument(params));
+    return true;
+  } catch (err) {
+    console.error('[chaacme-platform] experiences page render failed', err);
+    if (!res.headersSent) { res.writeHead(500); res.end(); }
+    return true;
+  }
+}
+
+/** Returns true when it handled the request. */
+export function handleHomePage(req, res, url) {
+  if (req.method !== 'GET' && req.method !== 'HEAD') return false;
+  if (url.pathname !== '/') return false;
+  try {
+    sendDocument(req, res, renderHomeDocument());
+    return true;
+  } catch (err) {
+    console.error('[chaacme-platform] home page render failed', err);
+    if (!res.headersSent) { res.writeHead(500); res.end(); }
+    return true;
+  }
 }
 
 function serveShellFallback(req, res, m) {

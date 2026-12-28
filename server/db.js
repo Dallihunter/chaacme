@@ -579,12 +579,15 @@ export function tourDates(tourId) {
  * same region first, then catalog order. Returns raw rows plus the first gallery
  * image path (the cover), which is what the page shows.
  */
-export function listRelatedTours(excludeId, region, limit = 3) {
+export function listRelatedTours(excludeId, categoryId, region, limit = 3) {
   const rows = db.prepare(
     `SELECT t.*, (SELECT image_path FROM tour_media m WHERE m.tour_id = t.id AND m.image_path IS NOT NULL ORDER BY m.ordinal LIMIT 1) AS cover_path
      FROM tours t WHERE t.status = 'published' AND t.id != ?
-     ORDER BY (t.region IS NOT NULL AND t.region = ?) DESC, t.ordinal LIMIT ?`
-  ).all(excludeId, region ?? '', limit);
+     ORDER BY
+       (t.category_id IS NOT NULL AND t.category_id = ?) DESC,
+       (t.region IS NOT NULL AND t.region = ?) DESC,
+       t.ordinal LIMIT ?`
+  ).all(excludeId, categoryId ?? 0, region ?? '', limit);
   return rows;
 }
 
@@ -625,6 +628,8 @@ function tourDetailFields(t) {
     photoPath: t.photo_path,
     story: t.story, region: t.region, experienceType: t.experience_type, level: t.level,
     bringList: t.bring_list, seoDescription: t.seo_description,
+    categoryId: t.category_id ?? null,
+    held: !!t.held,
     date: (t.day_label && t.month_label) ? { day: t.day_label, month: t.month_label } : null,
     gallery: media.map((r) => r.label),
     galleryPhotos: media.map((r) => r.image_path).filter(Boolean),
@@ -725,12 +730,13 @@ export function createTour(t) {
   try {
     db.prepare(
       `INSERT INTO tours (id, status, featured, ordinal, name, subtitle_en, tags, duration, price, description, included, photo_path, day_label, month_label,
-                          story, region, experience_type, level, bring_list, seo_description)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+                          story, region, experience_type, level, bring_list, seo_description, category_id, held)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
     ).run(t.id, t.status || 'draft', t.featured ? 1 : 0, t.ordinal ?? 0, t.name, t.subtitleEn ?? null,
       t.tags ?? null, t.duration ?? null, t.price ?? null, t.description ?? null, t.included ?? null,
       t.photoPath ?? null, t.dayLabel ?? null, t.monthLabel ?? null,
-      t.story ?? null, t.region ?? null, t.experienceType ?? null, t.level ?? null, t.bringList ?? null, t.seoDescription ?? null);
+      t.story ?? null, t.region ?? null, t.experienceType ?? null, t.level ?? null, t.bringList ?? null, t.seoDescription ?? null,
+      t.categoryId ?? null, t.held ? 1 : 0);
     replaceTourChildren(t.id, t);
     db.exec('COMMIT');
   } catch (err) {
@@ -745,7 +751,8 @@ const TOUR_FIELDS = {
   tags: 'tags', duration: 'duration', price: 'price', description: 'description', included: 'included',
   photoPath: 'photo_path', dayLabel: 'day_label', monthLabel: 'month_label',
   story: 'story', region: 'region', experienceType: 'experience_type', level: 'level',
-  bringList: 'bring_list', seoDescription: 'seo_description'
+  bringList: 'bring_list', seoDescription: 'seo_description',
+  categoryId: 'category_id', held: 'held'
 };
 
 export function updateTour(id, patch) {
@@ -754,7 +761,7 @@ export function updateTour(id, patch) {
   for (const [key, column] of Object.entries(TOUR_FIELDS)) {
     if (!(key in patch)) continue;
     sets.push(`${column} = ?`);
-    args.push(key === 'featured' ? (patch[key] ? 1 : 0) : patch[key]);
+    args.push((key === 'featured' || key === 'held') ? (patch[key] ? 1 : 0) : patch[key]);
   }
   db.exec('BEGIN');
   try {
@@ -1924,4 +1931,219 @@ export function updateProposalAdmin(id, { status, adminNote }) {
     `UPDATE experience_proposals SET status = ?, admin_note = ?, updated_at = datetime('now') WHERE id = ?`
   ).run(status ?? p.status, adminNote === undefined ? p.admin_note : adminNote, id);
   return proposalFields(db.prepare('SELECT * FROM experience_proposals WHERE id = ?').get(id), true);
+}
+
+// --- categories -----------------------------------------------------------
+
+function categoryRow(c) {
+  return {
+    id: c.id,
+    slug: c.slug,
+    label: c.label,
+    description: c.description ?? null,
+    sortOrder: c.sort_order,
+    visible: !!c.visible,
+    createdAt: c.created_at
+  };
+}
+
+export function listCategories() {
+  return db.prepare('SELECT * FROM categories ORDER BY sort_order, id').all().map(categoryRow);
+}
+
+export function getCategoryBySlug(slug) {
+  const c = db.prepare('SELECT * FROM categories WHERE slug = ?').get(slug);
+  return c ? categoryRow(c) : null;
+}
+
+export function getCategoryById(id) {
+  const c = db.prepare('SELECT * FROM categories WHERE id = ?').get(id);
+  return c ? categoryRow(c) : null;
+}
+
+/** Visible categories that have at least one public (published/coming_soon) tour. */
+export function listVisibleCategoriesWithTours() {
+  return db.prepare(
+    `SELECT c.* FROM categories c
+     WHERE c.visible = 1
+       AND EXISTS (
+         SELECT 1 FROM tours t
+         WHERE t.category_id = c.id AND t.status IN ('published','coming_soon')
+       )
+     ORDER BY c.sort_order, c.id`
+  ).all().map(categoryRow);
+}
+
+export function tourCountByCategory(categoryId) {
+  return db.prepare(
+    'SELECT COUNT(*) AS n FROM tours WHERE category_id = ?'
+  ).get(categoryId).n;
+}
+
+export function categoryCountsBySlug() {
+  const rows = db.prepare(
+    `SELECT c.slug,
+       SUM(CASE WHEN t.status = 'published' THEN 1 ELSE 0 END) AS publicCount,
+       SUM(CASE WHEN t.status = 'draft'     THEN 1 ELSE 0 END) AS draftCount,
+       SUM(CASE WHEN t.status IN ('published','coming_soon') AND EXISTS(
+         SELECT 1 FROM tour_dates d WHERE d.tour_id = t.id AND d.starts_on > date('now')
+           AND d.closed = 0 AND d.capacity > d.seats_taken
+       ) THEN 1 ELSE 0 END) AS openCount
+     FROM categories c LEFT JOIN tours t ON t.category_id = c.id
+     GROUP BY c.id`
+  ).all();
+  return Object.fromEntries(rows.map((r) => [r.slug, {
+    publicCount: r.publicCount ?? 0,
+    draftCount: r.draftCount ?? 0,
+    openCount: r.openCount ?? 0
+  }]));
+}
+
+export function createCategory({ slug, label, description, sortOrder, visible }) {
+  if (db.prepare('SELECT 1 FROM categories WHERE slug = ?').get(slug)) return null;
+  const info = db.prepare(
+    'INSERT INTO categories (slug, label, description, sort_order, visible) VALUES (?, ?, ?, ?, ?)'
+  ).run(slug, label, description ?? null, sortOrder ?? 0, visible !== false ? 1 : 0);
+  return getCategoryById(Number(info.lastInsertRowid));
+}
+
+export function updateCategory(id, { label, description, visible, sortOrder }) {
+  const c = db.prepare('SELECT * FROM categories WHERE id = ?').get(id);
+  if (!c) return null;
+  const sets = [];
+  const args = [];
+  if (label !== undefined) { sets.push('label = ?'); args.push(label); }
+  if (description !== undefined) { sets.push('description = ?'); args.push(description); }
+  if (visible !== undefined) { sets.push('visible = ?'); args.push(visible ? 1 : 0); }
+  if (sortOrder !== undefined) { sets.push('sort_order = ?'); args.push(sortOrder); }
+  if (!sets.length) return getCategoryById(id);
+  args.push(id);
+  db.prepare(`UPDATE categories SET ${sets.join(', ')}, updated_at = datetime('now') WHERE id = ?`).run(...args);
+  return getCategoryById(id);
+}
+
+export function deleteCategory(id) {
+  const count = tourCountByCategory(id);
+  if (count > 0) return { ok: false, count };
+  const deleted = db.prepare('SELECT * FROM categories WHERE id = ?').get(id);
+  if (!deleted) return { ok: false, count: 0 };
+  db.prepare('DELETE FROM categories WHERE id = ?').run(id);
+  return { ok: true };
+}
+
+/** Reorders categories atomically: `orderedIds` is the new sort_order sequence. */
+export function reorderCategories(orderedIds) {
+  db.exec('BEGIN');
+  try {
+    const upd = db.prepare('UPDATE categories SET sort_order = ?, updated_at = datetime(\'now\') WHERE id = ?');
+    orderedIds.forEach((id, i) => upd.run(i, id));
+    db.exec('COMMIT');
+  } catch (err) {
+    db.exec('ROLLBACK');
+    throw err;
+  }
+}
+
+/** All tours for the admin list view, including category and next-open-date info. */
+export function listToursAdminFull() {
+  const today = todayIso();
+  const tours = db.prepare('SELECT * FROM tours ORDER BY ordinal').all();
+  return tours.map((t) => {
+    const nextOpen = db.prepare(
+      `SELECT starts_on FROM tour_dates WHERE tour_id = ? AND starts_on > ? AND closed = 0
+         AND capacity > seats_taken ORDER BY starts_on LIMIT 1`
+    ).get(t.id, today);
+    return {
+      id: t.id, name: t.name, status: t.status, region: t.region, ordinal: t.ordinal,
+      price: t.price, categoryId: t.category_id ?? null, held: !!t.held,
+      nextOpenDate: nextOpen ? nextOpen.starts_on : null, createdAt: t.created_at
+    };
+  });
+}
+
+/** Reorders tours atomically: `orderedIds` is the full ordered list of tour ids. */
+export function reorderTours(orderedIds) {
+  db.exec('BEGIN');
+  try {
+    const upd = db.prepare('UPDATE tours SET ordinal = ?, updated_at = datetime(\'now\') WHERE id = ?');
+    orderedIds.forEach((id, i) => upd.run(i, id));
+    db.exec('COMMIT');
+  } catch (err) {
+    db.exec('ROLLBACK');
+    throw err;
+  }
+}
+
+/**
+ * Returns public tours for the experiences listing page, with their category
+ * and next-open-edition info. Filtering is applied in SQL where practical;
+ * the caller (buildExperiencesPage) groups and sorts the result.
+ *
+ * filters.month is a Gregorian YYYY-MM prefix so a simple LIKE works.
+ */
+export function listPublicToursForExperiences({ categoryId, region, month, openOnly } = {}) {
+  const clauses = [`t.status IN ('published','coming_soon')`];
+  const params = [];
+
+  if (categoryId != null) {
+    clauses.push('t.category_id = ?');
+    params.push(categoryId);
+  }
+  if (region) {
+    clauses.push('t.region = ?');
+    params.push(region);
+  }
+  if (month) {
+    // month = YYYY-MM; keep only tours that have an open edition in that month
+    clauses.push(
+      `EXISTS (SELECT 1 FROM tour_dates d WHERE d.tour_id = t.id AND d.starts_on LIKE ? AND d.closed = 0)`
+    );
+    params.push(month + '-%');
+  }
+  if (openOnly) {
+    clauses.push(
+      `EXISTS (SELECT 1 FROM tour_dates d WHERE d.tour_id = t.id AND d.starts_on > date('now') AND d.closed = 0 AND d.capacity > d.seats_taken)`
+    );
+  }
+
+  const rows = db.prepare(
+    `SELECT t.*,
+       (SELECT image_path FROM tour_media m WHERE m.tour_id = t.id AND m.image_path IS NOT NULL ORDER BY m.ordinal LIMIT 1) AS cover_path,
+       c.slug AS category_slug, c.label AS category_label
+     FROM tours t
+     LEFT JOIN categories c ON c.id = t.category_id
+     WHERE ${clauses.join(' AND ')}
+     ORDER BY t.ordinal, t.created_at`
+  ).all(...params);
+
+  const today = todayIso();
+  return rows.map((t) => {
+    const dates = t.status === 'published' ? tourDates(t.id) : [];
+    const nextOpen = dates.find((d) => !d.disabled && d.startsOn) || null;
+    const hasOpen = !!nextOpen;
+    return {
+      id: t.id, name: t.name, status: t.status, region: t.region, ordinal: t.ordinal,
+      price: t.price, priceLine: formatPriceLine(t.price), photoPath: t.photo_path,
+      coverPath: t.cover_path, held: !!t.held, categoryId: t.category_id ?? null,
+      categorySlug: t.category_slug ?? null, categoryLabel: t.category_label ?? null,
+      comingSoon: t.status === 'coming_soon', hasOpen,
+      nextOpen: nextOpen ? { label: nextOpen.label, startsOn: nextOpen.startsOn } : null,
+      hosts: tourHostsPublic(t.id)
+    };
+  });
+}
+
+/** Available months (YYYY-MM) from open editions, for the month filter chip list. */
+export function listOpenEditionMonths() {
+  const rows = db.prepare(
+    `SELECT DISTINCT substr(d.starts_on, 1, 7) AS month
+     FROM tour_dates d
+     JOIN tours t ON t.id = d.tour_id
+     WHERE t.status = 'published'
+       AND d.starts_on > date('now')
+       AND d.closed = 0
+       AND d.capacity > d.seats_taken
+     ORDER BY month LIMIT 24`
+  ).all();
+  return rows.map((r) => r.month);
 }

@@ -1,5 +1,7 @@
-// Server-side rendering of the public pages (currently: the experience page).
+// Server-side rendering of the public pages.
 //
+//   GET /         ->  home page
+//   GET /experiences  ->  experiences listing page
 //   GET /tour/<slug>  ->  full HTML built from the view model (pagemodels.js)
 //                         by the shared templates (deploy/assets/js/shared/pages/)
 //
@@ -8,9 +10,11 @@
 // An admin edit therefore shows within about a minute even behind a CDN.
 // Versioned assets and image variants are immutable (see static.js).
 import { createHash } from 'node:crypto';
-import { buildTourPage } from './pagemodels.js';
+import { buildTourPage, buildExperiencesPage, buildHomePage } from './pagemodels.js';
 import { assetVersion, sharedModuleUrls } from './static.js';
 import { renderTourPage, renderNotFoundPage, ogImageUrl, metaDescription } from '../deploy/assets/js/shared/pages/tour.js';
+import { renderExperiencesPage, canonicalUrl as experiencesCanonical, isIndexable, metaDescription as experiencesMetaDesc } from '../deploy/assets/js/shared/pages/experiences.js';
+import { renderHomePage } from '../deploy/assets/js/shared/pages/home.js';
 
 export const PAGE_CACHE_CONTROL = 'public, max-age=60, stale-while-revalidate=300';
 // Shared modules tour-island.js imports; only these go in the page's import map.
@@ -41,6 +45,29 @@ export function renderTourDocument(slug) {
     ogImage: absolute(ogImageUrl(page) || DEFAULT_OG_IMAGE),
     description: metaDescription(page)
   });
+  return { status: 200, body };
+}
+
+/** { status, body } for /experiences (and /experiences?category=…&region=…). */
+export function renderExperiencesDocument(params = {}) {
+  const page = buildExperiencesPage(params);
+  const origin = siteOrigin();
+  const canonical = experiencesCanonical(page, origin);
+  const noindex = !isIndexable(page);
+  const body = renderExperiencesPage(page, {
+    assets: assets(),
+    canonical,
+    ogImage: absolute(DEFAULT_OG_IMAGE),
+    description: experiencesMetaDesc(page),
+    noindex
+  });
+  return { status: 200, body };
+}
+
+/** { status, body } for / (home page). */
+export function renderHomeDocument() {
+  const page = buildHomePage();
+  const body = renderHomePage(page, { assets: assets() });
   return { status: 200, body };
 }
 

@@ -949,3 +949,40 @@ export function validateTourEditorial(input) {
   if (Object.keys(errors).length) return { ok: false, errors };
   return { ok: true, value };
 }
+
+// --- categories ----------------------------------------------------------
+
+/** Category slug: lowercase, digits, hyphens, 2–40 chars. Same format as tour ids. */
+export const CATEGORY_SLUG_RE = /^[a-z0-9][a-z0-9-]{1,38}[a-z0-9]$|^[a-z0-9]{2}$/;
+
+export function validateCategory(input) {
+  const errors = {};
+  const value = {};
+
+  if ('slug' in input) {
+    const s = str(input.slug);
+    if (!CATEGORY_SLUG_RE.test(s)) errors.slug = 'format';
+    else value.slug = s;
+  }
+  if ('label' in input) {
+    const l = str(input.label);
+    if (!l || l.length > 40) errors.label = 'length';
+    else value.label = l;
+  }
+  if ('description' in input) {
+    const d = input.description == null ? null : str(input.description) || null;
+    if (d && d.length > 200) errors.description = 'length';
+    else value.description = d;
+  }
+  if ('visible' in input) {
+    value.visible = !!input.visible;
+  }
+  if ('sortOrder' in input) {
+    const n = Number(input.sortOrder);
+    if (!Number.isInteger(n) || n < 0) errors.sortOrder = 'range';
+    else value.sortOrder = n;
+  }
+
+  if (Object.keys(errors).length) return { ok: false, errors };
+  return { ok: true, value };
+}

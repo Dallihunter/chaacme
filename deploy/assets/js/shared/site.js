@@ -8,14 +8,17 @@ export const SITE = {
 };
 
 export const NAV_LINKS = [
-  { key: 'experiences', label: 'تجربه‌ها', href: '/' },
+  { key: 'experiences', label: 'تجربه‌ها', href: '/experiences' },
   { key: 'become-host', label: 'همکاری با چکمه', href: '/become-host' }
 ];
 
 export const FOOTER_LINKS = [
+  { label: 'تجربه‌ها', href: '/experiences' },
   { label: 'همکاری با چکمه', href: '/become-host' },
   { label: 'اینستاگرام', href: SITE.instagramUrl }
 ];
+
+export const FOOTER_PATHS = ['/experiences', '/become-host', '/organizations'];
 
 /** The SPA owns /login; `next` brings the visitor back to a server-rendered page afterwards. */
 export const loginHref = (next) => (next ? `/login?next=${encodeURIComponent(next)}` : '/login');

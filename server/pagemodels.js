@@ -8,7 +8,7 @@
 // than an edition's booking id) can end up in the page or in the JSON.
 import * as db from './db.js';
 import { describeImage } from './images.js';
-import { regionInfo } from '../deploy/assets/js/shared/regions.js';
+import { regionInfo, REGIONS } from '../deploy/assets/js/shared/regions.js';
 
 const MAX_RELATED = 3;
 
@@ -50,6 +50,24 @@ function venueView(h) {
   };
 }
 
+/** Experience card for the listing page. `row` is a listPublicToursForExperiences row. */
+function experienceListCard(row) {
+  const lead = row.hosts.find((h) => h.role === 'lead') || row.hosts.find((h) => h.role !== 'venue') || null;
+  const venue = row.hosts.find((h) => h.role === 'venue') || null;
+  return {
+    slug: row.id,
+    name: row.name,
+    region: regionInfo(row.region),
+    comingSoon: row.comingSoon,
+    held: row.held && !row.hasOpen,  // only "held" when no open edition
+    cover: imageOrNull(row.coverPath || row.photoPath, { alt: row.name }),
+    leadName: lead ? lead.displayName : null,
+    venueName: venue ? venue.displayName : null,
+    nextEdition: row.nextOpen ? { label: row.nextOpen.label, startsOn: row.nextOpen.startsOn } : null,
+    price: (row.held && !row.hasOpen) ? null : (row.price ?? null)
+  };
+}
+
 /** Everything the experience card needs, for the related-tours row. */
 function cardView(row) {
   const hosts = db.tourHostsPublic(row.id);
@@ -67,6 +85,127 @@ function cardView(row) {
     nextEdition: next ? { label: next.label, startsOn: next.startsOn, endsOn: next.endsOn } : null,
     price: row.price ?? null
   };
+}
+
+/**
+ * Sorts a list of experience rows per spec:
+ * open dated editions first (soonest), then the rest by ordinal, then created_at.
+ */
+function sortExperienceRows(rows) {
+  return [...rows].sort((a, b) => {
+    const aOpen = a.hasOpen && a.nextOpen ? a.nextOpen.startsOn : null;
+    const bOpen = b.hasOpen && b.nextOpen ? b.nextOpen.startsOn : null;
+    if (aOpen && !bOpen) return -1;
+    if (!aOpen && bOpen) return 1;
+    if (aOpen && bOpen) return aOpen < bOpen ? -1 : aOpen > bOpen ? 1 : 0;
+    if (a.ordinal !== b.ordinal) return a.ordinal - b.ordinal;
+    return (a.createdAt || '') < (b.createdAt || '') ? -1 : 1;
+  });
+}
+
+/**
+ * GET /api/pages/experiences — view model for the /experiences listing page.
+ *
+ * filters: { category: string, region: string, month: string (YYYY-MM), open: '1' }
+ * Any filter combination puts the page in flat-grid mode; no filters = grouped sections.
+ */
+export function buildExperiencesPage(filters = {}) {
+  const { category: rawCategory, region: rawRegion, month: rawMonth, open: rawOpen } = filters;
+
+  // Validate and normalise filter values.
+  const catRow = rawCategory ? db.getCategoryBySlug(rawCategory) : null;
+  const categorySlug = catRow ? catRow.slug : null;
+  const regionKey = rawRegion && Object.hasOwn(REGIONS, rawRegion) ? rawRegion : null;
+  const monthMatch = rawMonth && /^\d{4}-\d{2}$/.test(rawMonth) ? rawMonth : null;
+  const openOnly = rawOpen === '1';
+
+  const anyFilter = !!(categorySlug || regionKey || monthMatch || openOnly);
+
+  // Fetch all matching tours.
+  const allRows = db.listPublicToursForExperiences({
+    categoryId: catRow ? catRow.id : null,
+    region: regionKey,
+    month: monthMatch,
+    openOnly
+  });
+
+  // Separate out "held" tours (held=1 AND no open edition) for the last section.
+  // A held tour with an open edition is listed normally.
+  const heldRows = sortExperienceRows(allRows.filter((r) => r.held && !r.hasOpen));
+  const liveRows = sortExperienceRows(allRows.filter((r) => !(r.held && !r.hasOpen)));
+
+  // Available filter chips (for the UI).
+  const visibleCats = db.listVisibleCategoriesWithTours();
+  const categories = visibleCats.map((c) => ({
+    slug: c.slug,
+    label: c.label,
+    active: c.slug === categorySlug
+  }));
+
+  const openMonths = db.listOpenEditionMonths();
+
+  let sections;
+  if (anyFilter) {
+    sections = null; // flat grid
+  } else {
+    // One section per visible category (with at least one live tour).
+    // Tours with no category or in a hidden category go to «تجربه‌های دیگر».
+    const catMap = new Map(visibleCats.map((c) => [c.id, c]));
+    const byCat = new Map();
+    const uncategorised = [];
+
+    for (const row of liveRows) {
+      const cat = row.categoryId ? catMap.get(row.categoryId) : null;
+      if (cat) {
+        if (!byCat.has(cat.id)) byCat.set(cat.id, { category: cat, rows: [] });
+        byCat.get(cat.id).rows.push(row);
+      } else {
+        uncategorised.push(row);
+      }
+    }
+
+    sections = [];
+    for (const cat of visibleCats) {
+      const entry = byCat.get(cat.id);
+      if (!entry || !entry.rows.length) continue;
+      sections.push({
+        category: { slug: cat.slug, label: cat.label, description: cat.description },
+        cards: entry.rows.map(experienceListCard)
+      });
+    }
+    if (uncategorised.length) {
+      sections.push({
+        category: sections.length ? { slug: null, label: 'تجربه‌های دیگر', description: null } : null,
+        cards: uncategorised.map(experienceListCard)
+      });
+    }
+  }
+
+  return {
+    filters: { category: categorySlug, region: regionKey, month: monthMatch, open: openOnly },
+    anyFilter,
+    categories,
+    regions: Object.entries(REGIONS).map(([key, v]) => ({ key, label: v.label, active: key === regionKey })),
+    openMonths,
+    activeCategory: catRow ? { slug: catRow.slug, label: catRow.label, description: catRow.description } : null,
+    sections,
+    flat: anyFilter ? liveRows.map(experienceListCard) : null,
+    heldCards: heldRows.map(experienceListCard)
+  };
+}
+
+/** GET /api/pages/home — view model for the home page. */
+export function buildHomePage() {
+  const visibleCats = db.listVisibleCategoriesWithTours();
+  const categories = visibleCats.length >= 2
+    ? visibleCats.map((c) => ({ slug: c.slug, label: c.label }))
+    : [];
+
+  const rows = db.listPublicToursForExperiences({});
+  const liveRows = sortExperienceRows(rows.filter((r) => !(r.held && !r.hasOpen)));
+  const cards = liveRows.slice(0, 12).map(experienceListCard);
+
+  return { categories, cards };
 }
 
 /** GET /api/pages/tour/:slug — null when the tour does not exist or is not public. */
@@ -114,10 +253,14 @@ export function buildTourPage(slug) {
     createdAt: String(r.createdAt || '').slice(0, 10)
   }));
 
+  // Category (public projection: slug + label only, no id).
+  const category = t.categoryId ? db.getCategoryById(t.categoryId) : null;
+
   return {
     slug: t.id,
     name: t.name,
     comingSoon: t.status === 'coming_soon',
+    held: t.held,
     region: regionInfo(t.region),
     experienceType: t.experienceType || null,
     level: t.level || null,
@@ -136,6 +279,7 @@ export function buildTourPage(slug) {
     people: people.map(personView),
     editions,
     reviews: { count: t.reviewSummary.count, average: t.reviewSummary.average, items: reviews },
-    related: db.listRelatedTours(t.id, t.region, MAX_RELATED).map(cardView)
+    related: db.listRelatedTours(t.id, t.categoryId, t.region, MAX_RELATED).map(cardView),
+    category: category ? { slug: category.slug, label: category.label } : null
   };
 }
