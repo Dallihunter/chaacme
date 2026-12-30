@@ -76,7 +76,11 @@ export function renderHomeDocument() {
 /** { status, body } for /experiences?… */
 export function renderExperiencesDocument(params) {
   const page = buildExperiencesPage(params);
-  return { status: 200, body: renderExperiencesPage(page, { assets: pageAssets(['/assets/js/experiences-island.js']), site: siteContext(), canonical: absolute('/experiences') }) };
+  // A category-only filter gets its own canonical and is indexable; everything else is noindex.
+  const canonical = page.categoryPage
+    ? absolute(`/experiences?category=${encodeURIComponent(page.categoryPage.slug)}`)
+    : absolute('/experiences');
+  return { status: 200, body: renderExperiencesPage(page, { assets: pageAssets(['/assets/js/experiences-island.js']), site: siteContext(), canonical }) };
 }
 
 export function renderPlacesDocument() {

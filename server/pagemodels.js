@@ -93,6 +93,7 @@ export function cardView(row) {
     name: row.name,
     region: regionInfo(row.region),
     comingSoon: row.status === 'coming_soon',
+    held: !!row.held,
     cover: cardCover(row),
     leadName: lead ? lead.displayName : null,
     venueName: venue ? venue.displayName : null,
@@ -102,6 +103,7 @@ export function cardView(row) {
     price: row.price ?? null,
     duration: row.duration || null,
     experienceType: row.experience_type || null,
+    categoryId: row.category_id ?? null,
     editions: dates.filter((d) => d.startsOn).map((d) => ({ startsOn: d.startsOn, open: isOpen(d) }))
   };
 }
@@ -186,8 +188,14 @@ export function buildTourPage(slug) {
       note: eb.note
     },
     editions,
+    category: (() => {
+      const catId = t.categoryId;
+      if (!catId) return null;
+      const cat = db.getCategoryById(catId);
+      return cat ? { slug: cat.slug, label: cat.label } : null;
+    })(),
     reviews: { count: t.reviewSummary.count, average: t.reviewSummary.average, items: reviews },
-    related: db.listRelatedTours(t.id, t.region, MAX_RELATED).map(cardView)
+    related: db.listRelatedTours(t.id, t.categoryId, t.region, MAX_RELATED).map(cardView)
   };
 }
 
@@ -244,6 +252,13 @@ export function buildHomePage() {
   };
   const hasHero = !!(hero.video || hero.poster || hero.image || hero.headline);
 
+  // Category chips for home: visible categories with >= 1 public tour; shown only when >= 2 exist
+  const allCards = db.listTourCardRows().map(cardView);
+  const allCategories = db.listCategories();
+  const homeCategories = allCategories.filter((c) =>
+    c.visible && allCards.some((card) => card.categoryId === c.id)
+  );
+
   return {
     hero: hasHero ? hero : null,
     upcoming,
@@ -252,7 +267,8 @@ export function buildHomePage() {
     places: db.listActivePlaces(MAX_HOME_PLACES).map(placeCardView),
     hostBand: st.become_host_title || st.become_host_text
       ? { title: textOrNull(st.become_host_title), text: textOrNull(st.become_host_text), cta: textOrNull(st.become_host_cta) }
-      : null
+      : null,
+    categories: homeCategories.length >= 2 ? homeCategories.map((c) => ({ slug: c.slug, label: c.label })) : []
   };
 }
 
@@ -262,48 +278,127 @@ export function buildHomePage() {
 const MONTH_PARAM = /^\d{4}-\d{2}$/;
 
 /**
- * GET /api/pages/experiences?region=&type=&month=&open=1
+ * Sort order for the experiences listing:
+ * 1. Tours with an open dated edition (soonest start date first)
+ * 2. Tours without an open dated edition, by ordinal then created_at
+ */
+function sortExperienceCards(cards, rows) {
+  const today = db.todayIso();
+  const rowMap = new Map(rows.map((r) => [r.id, r]));
+  return [...cards].sort((a, b) => {
+    const aOpen = a.editions.find((e) => e.open && e.startsOn);
+    const bOpen = b.editions.find((e) => e.open && e.startsOn);
+    if (aOpen && bOpen) return aOpen.startsOn.localeCompare(bOpen.startsOn);
+    if (aOpen) return -1;
+    if (bOpen) return 1;
+    const ra = rowMap.get(a.slug);
+    const rb = rowMap.get(b.slug);
+    const oa = ra ? ra.ordinal : 0;
+    const ob = rb ? rb.ordinal : 0;
+    if (oa !== ob) return oa - ob;
+    const ca = ra ? ra.created_at : '';
+    const cb = rb ? rb.created_at : '';
+    return ca.localeCompare(cb);
+  });
+}
+
+/**
+ * GET /api/pages/experiences?region=&category=&month=&open=1
  * Filtering is done in memory over the loaded cards: no query text is ever built from the input,
  * and a value that is not one of the options (an unknown region, a month nobody runs) is ignored.
+ * The old ?type= param is ignored.
  */
 export function buildExperiencesPage(params = new URLSearchParams()) {
-  const cards = db.listTourCardRows().map(cardView);
+  const rows = db.listTourCardRows();
+  const allCards = rows.map(cardView);
 
-  // options come from what exists, so a visitor can never pick a filter that has no results by construction
-  const regions = REGION_KEYS.filter((k) => cards.some((c) => c.region && c.region.key === k)).map((k) => regionInfo(k));
-  const types = [...new Set(cards.map((c) => c.experienceType).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'fa'));
+  // Visible categories that have at least one public tour
+  const allCategories = db.listCategories();
+  const catMap = new Map(allCategories.map((c) => [c.id, c]));
+  const visibleCatsWithTours = allCategories.filter((c) =>
+    c.visible && allCards.some((card) => card.categoryId === c.id)
+  );
+
+  const regions = REGION_KEYS.filter((k) => allCards.some((c) => c.region && c.region.key === k)).map((k) => regionInfo(k));
   const monthLabels = new Map();
-  for (const c of cards) for (const e of c.editions) {
+  for (const c of allCards) for (const e of c.editions) {
     const key = jalaliMonthKey(e.startsOn);
     if (key && !monthLabels.has(key)) monthLabels.set(key, jalaliMonthLabel(e.startsOn));
   }
   const months = [...monthLabels.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([key, label]) => ({ key, label }));
-  const hasEditions = cards.some((c) => c.editions.length);
+  const hasEditions = allCards.some((c) => c.editions.length);
 
   const pick = (name) => { const v = params.get(name); return typeof v === 'string' ? v : ''; };
   const region = regions.some((r) => r.key === pick('region')) ? pick('region') : null;
-  const type = types.includes(pick('type')) ? pick('type') : null;
+  // category filter: validate against visible categories that have tours
+  const categorySlug = visibleCatsWithTours.some((c) => c.slug === pick('category')) ? pick('category') : null;
+  const categoryFilter = categorySlug ? visibleCatsWithTours.find((c) => c.slug === categorySlug) : null;
   const month = MONTH_PARAM.test(pick('month')) && monthLabels.has(pick('month')) ? pick('month') : null;
   const openOnly = pick('open') === '1' && hasEditions;
 
-  const shown = cards.filter((c) => {
+  // Separate held tours (no open edition): they go into a final section
+  // A held tour that has an open edition again is listed normally.
+  const isHeldNoOpen = (c) => c.held && !c.editions.some((e) => e.open);
+
+  const shownAll = allCards.filter((c) => {
+    if (isHeldNoOpen(c)) return false;  // held-no-open are always excluded from the main grid
     if (region && !(c.region && c.region.key === region)) return false;
-    if (type && c.experienceType !== type) return false;
+    if (categoryFilter && c.categoryId !== categoryFilter.id) return false;
     const eds = c.editions.filter((e) => !openOnly || e.open);
     if (openOnly && !eds.length) return false;
     if (month && !eds.some((e) => jalaliMonthKey(e.startsOn) === month)) return false;
     return true;
   });
-  const openEditions = shown.reduce((n, c) => n + c.editions.filter((e) => e.open).length, 0);
+  const heldCards = allCards.filter(isHeldNoOpen);
+
+  const active = !!(region || categorySlug || month || openOnly);
+
+  // Sorted cards
+  const sortedShown = sortExperienceCards(shownAll, rows);
+
+  // Grouped sections (only when no filter is active, or only the category filter)
+  let sections = null;
+  if (!region && !month && !openOnly) {
+    sections = [];
+    const usedCats = active && categoryFilter
+      ? [categoryFilter]
+      : visibleCatsWithTours;
+    for (const cat of usedCats) {
+      const catCards = sortedShown.filter((c) => c.categoryId === cat.id);
+      if (!catCards.length) continue;
+      sections.push({
+        slug: cat.slug,
+        label: cat.label,
+        description: cat.description || null,
+        cards: catCards
+      });
+    }
+    // Uncategorised or hidden-category tours
+    const usedCatIds = new Set(usedCats.map((c) => c.id));
+    const uncatCards = sortedShown.filter((c) => {
+      if (c.categoryId === null) return true;
+      const cat = catMap.get(c.categoryId);
+      return !cat || !cat.visible || !usedCatIds.has(c.categoryId);
+    });
+    if (uncatCards.length) {
+      sections.push({ slug: null, label: sections.length ? 'تجربه‌های دیگر' : null, description: null, cards: uncatCards });
+    }
+  }
+
+  const openEditions = sortedShown.reduce((n, c) => n + c.editions.filter((e) => e.open).length, 0);
 
   return {
-    filters: { region, type, month, open: openOnly },
-    options: { regions, types, months, canFilterOpen: hasEditions },
-    active: !!(region || type || month || openOnly),
-    total: cards.length,
-    count: shown.length,
+    filters: { region, category: categorySlug, month, open: openOnly },
+    options: { regions, categories: visibleCatsWithTours, months, canFilterOpen: hasEditions },
+    active,
+    total: allCards.length,
+    count: sortedShown.length,
     openEditions,
-    cards: shown
+    cards: sortedShown,
+    sections,  // null = use flat grid, otherwise grouped by category
+    heldCards,  // «تجربه‌های برگزارشده» section, always at the bottom
+    // Canonical/indexable: only when category is the ONLY active filter
+    categoryPage: categoryFilter && !region && !month && !openOnly ? { slug: categoryFilter.slug, label: categoryFilter.label, description: categoryFilter.description || null } : null
   };
 }
 

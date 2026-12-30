@@ -1017,3 +1017,44 @@ export const ROLE_LABEL_MAX = 40;
 export function validateRoleLabel(input) {
   return checkBookingText(input, ROLE_LABEL_MAX);
 }
+
+const CATEGORY_SLUG_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+
+/** Validates a category create/update payload. */
+export function validateCategory(input) {
+  const errors = {};
+  const value = {};
+
+  if ('slug' in input) {
+    const v = typeof input.slug === 'string' ? input.slug.trim() : '';
+    if (!v || !CATEGORY_SLUG_RE.test(v) || v.length > 40) errors.slug = v ? 'format' : 'required';
+    else value.slug = v;
+  }
+
+  if ('label' in input) {
+    const v = typeof input.label === 'string' ? input.label.trim() : '';
+    if (!v || v.length > 40) errors.label = v ? 'length' : 'required';
+    else value.label = v;
+  }
+
+  if ('description' in input) {
+    const v = input.description;
+    if (v === null || v === undefined || v === '') { value.description = null; }
+    else if (typeof v !== 'string') errors.description = 'type';
+    else if (v.trim().length > 200) errors.description = 'length';
+    else value.description = v.trim() || null;
+  }
+
+  if ('sortOrder' in input) {
+    const n = Number(input.sortOrder);
+    if (!Number.isInteger(n) || n < 0) errors.sortOrder = 'value';
+    else value.sortOrder = n;
+  }
+
+  if ('visible' in input) {
+    value.visible = !!input.visible;
+  }
+
+  if (Object.keys(errors).length) return { ok: false, errors };
+  return { ok: true, value };
+}

@@ -11,7 +11,7 @@ import {
   json, readJson, allow, clientIp, hashIp, parseCookies, sessionCookie, legacyAdminCookieClear,
   normalisePhone, validateProfile, validateReview, validatePassword,
   validateHostProfile, validateHostApplication, validateHostMedia, validateUserName,
-  isValidHostSlug, validateEditionDates, validateRevision, validateProposal, isPendingPathFor, validateTourEditorial, validateRoleLabel
+  isValidHostSlug, validateEditionDates, validateRevision, validateProposal, isPendingPathFor, validateTourEditorial, validateRoleLabel, validateCategory
 } from './util.js';
 
 function bearerOrCookieToken(req) {
@@ -609,7 +609,7 @@ export async function handleApi(req, res, url) {
     }
 
     if (path === '/api/admin/tours' && method === 'GET') {
-      return json(res, 200, { tours: db.listToursAdmin() });
+      return json(res, 200, { tours: db.listToursAdminWithCategories() });
     }
     if (path === '/api/admin/tours' && method === 'POST') {
       const body = await readJson(req, 64 * 1024);
@@ -623,7 +623,8 @@ export async function handleApi(req, res, url) {
       const editorial = validateTourEditorial(body.value);
       const missing = editorial.ok ? bookingProblem(editorial.value, null) : null;
       if (!editorial.ok || missing) return json(res, 422, { error: 'validation_failed', fields: editorial.ok ? missing : editorial.errors });
-      return json(res, 201, { tour: db.createTour({ ...body.value, ...editorial.value, id }) });
+      const nextOrdinal = db.nextTourOrdinal();
+      return json(res, 201, { tour: db.createTour({ ...body.value, ...editorial.value, id, ordinal: nextOrdinal }) });
     }
     if ((m = new RegExp(`^/api/admin/tours/${ID}$`).exec(path)) && method === 'GET') {
       const tour = db.getTourDetailAdmin(m[1]);
@@ -983,6 +984,78 @@ export async function handleApi(req, res, url) {
       const result = await handleUpload(req);
       if (!result.ok) return json(res, result.status, { error: result.error });
       return json(res, result.status, { ok: true, path: result.path, width: result.width ?? null, height: result.height ?? null });
+    }
+
+    // --- admin: categories ------------------------------------------------
+
+    if (path === '/api/admin/categories' && method === 'GET') {
+      return json(res, 200, { categories: db.listCategories(), counts: db.categoryCountsBySlug() });
+    }
+
+    if (path === '/api/admin/categories' && method === 'POST') {
+      const body = await readJson(req);
+      if (!body.ok) return json(res, 400, { error: body.error });
+      const check = validateCategory({ ...body.value, slug: body.value.slug, label: body.value.label });
+      if (!check.ok) return json(res, 422, { error: 'validation_failed', fields: check.errors });
+      if (!check.value.slug) return json(res, 422, { error: 'validation_failed', fields: { slug: 'required' } });
+      if (!check.value.label) return json(res, 422, { error: 'validation_failed', fields: { label: 'required' } });
+      const cat = db.createCategory(check.value);
+      if (!cat) return json(res, 409, { error: 'slug_conflict' });
+      return json(res, 201, { category: cat });
+    }
+
+    if ((m = new RegExp(`^/api/admin/categories/${NUM}$`).exec(path)) && method === 'PUT') {
+      const id = Number(m[1]);
+      const body = await readJson(req);
+      if (!body.ok) return json(res, 400, { error: body.error });
+      const check = validateCategory(body.value);
+      if (!check.ok) return json(res, 422, { error: 'validation_failed', fields: check.errors });
+      const cat = db.updateCategory(id, check.value);
+      if (!cat) return json(res, 404, { error: 'not_found' });
+      return json(res, 200, { category: cat });
+    }
+
+    if ((m = new RegExp(`^/api/admin/categories/${NUM}$`).exec(path)) && method === 'DELETE') {
+      const id = Number(m[1]);
+      const result = db.deleteCategory(id);
+      if (!result.ok) return json(res, 409, { error: 'has_tours', count: result.count });
+      return json(res, 200, { ok: true });
+    }
+
+    if (path === '/api/admin/categories/order' && method === 'PUT') {
+      const body = await readJson(req);
+      if (!body.ok) return json(res, 400, { error: body.error });
+      const ids = body.value.ids;
+      if (!Array.isArray(ids) || !ids.every((x) => Number.isInteger(Number(x))))
+        return json(res, 422, { error: 'validation_failed', fields: { ids: 'invalid' } });
+      db.reorderCategories(ids.map(Number));
+      return json(res, 200, { ok: true });
+    }
+
+    // --- admin: tour category inline set ----------------------------------
+
+    if ((m = new RegExp(`^/api/admin/tours/${ID}/category$`).exec(path)) && method === 'PUT') {
+      const tourId = m[1];
+      if (!db.tourExists(tourId)) return json(res, 404, { error: 'not_found' });
+      const body = await readJson(req);
+      if (!body.ok) return json(res, 400, { error: body.error });
+      const categoryId = body.value.categoryId === null ? null : Number(body.value.categoryId);
+      if (categoryId !== null && (!Number.isInteger(categoryId) || !db.getCategoryById(categoryId)))
+        return json(res, 422, { error: 'validation_failed', fields: { categoryId: 'not_found' } });
+      db.setTourCategory(tourId, categoryId);
+      return json(res, 200, { ok: true });
+    }
+
+    // --- admin: tour reorder ----------------------------------------------
+
+    if (path === '/api/admin/tours/order' && method === 'PUT') {
+      const body = await readJson(req);
+      if (!body.ok) return json(res, 400, { error: body.error });
+      const ids = body.value.ids;
+      if (!Array.isArray(ids) || !ids.every((x) => typeof x === 'string'))
+        return json(res, 422, { error: 'validation_failed', fields: { ids: 'invalid' } });
+      db.reorderTours(ids);
+      return json(res, 200, { ok: true });
     }
   }
 
