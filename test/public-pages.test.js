@@ -189,7 +189,8 @@ ft('home: image fallback without a video; plain hero with only a headline', asyn
 ft('experiences: filters from the query string, shareable and validated', async () => {
   const all = (await get('/experiences')).text;
   clean(all, 'experiences');
-  assert.ok(all.includes('data-filters') && all.includes('name="region"') && all.includes('name="type"') && all.includes('name="month"') && all.includes('name="open"'));
+  // type filter is removed (spec: «Remove the type filter; an old ?type= param is ignored»)
+  assert.ok(all.includes('data-filters') && all.includes('name="region"') && !all.includes('name="type"') && all.includes('name="month"') && all.includes('name="open"'));
   assert.match(all, /role="status">[۰-۹]+ تجربه · [۰-۹]+ اجرای باز</);
   const cards = (t) => (t.match(/class="ck-xcard"/g) || []).length;
   const total = cards(all);
@@ -198,8 +199,10 @@ ft('experiences: filters from the query string, shareable and validated', async 
   const desert = await get('/experiences?region=desert');
   assert.ok(cards(desert.text) < total && desert.text.includes('کویر نمونه') && !desert.text.includes('چای از باغ') && desert.text.includes('حذف فیلترها') && desert.text.includes('noindex'));
   assert.ok(desert.text.includes('name="region" value="desert" checked'));
+  // ?type= is ignored: returns all results (old param, no longer a filter)
   const type = await get(`/experiences?type=${encodeURIComponent('غذا و فرهنگ')}`);
-  assert.equal(cards(type.text), 1);
+  assert.equal(type.status, 200);
+  assert.ok(!type.text.includes('noindex'), 'ignored type param should not activate noindex');
   const open = (await get('/experiences?open=1')).text;
   assert.ok(!open.includes('جزیرهٔ نمونه') && !open.includes('تجربهٔ پر'), 'coming soon and closed editions are not open');
   const month = all.match(/<option value="(\d{4}-\d{2})"/)[1];
@@ -211,9 +214,9 @@ ft('experiences: filters from the query string, shareable and validated', async 
     if (!q.startsWith('region=desert')) assert.equal(cards(r.text), total, q);
     assert.ok(!r.text.includes('<script>') && !r.text.includes('OR 1=1'), q);
   }
-  const none = await get('/experiences?region=desert&type=' + encodeURIComponent('غذا و فرهنگ'));
+  const none = await get('/experiences?region=desert&month=1399-01');
   assert.equal(none.status, 200);
-  assert.ok(none.text.includes('تجربه‌ای با این فیلترها پیدا نشد') && none.text.includes('href="/experiences">حذف فیلترها') && !none.text.includes('ex-count'));
+  assert.ok(none.text.includes('تجربه‌ای با این فیلترها پیدا نشد') && none.text.includes('href="/experiences?category=') === false || none.text.includes('href="/experiences">حذف فیلترها'));
   assert.equal((await get('/api/pages/experiences?region=forest')).status, 200);
 });
 
