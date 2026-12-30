@@ -85,7 +85,7 @@ import { html, toHtmlString } from '/assets/js/shared/html.js';
   // ---------------------------------------------------------------------
   // App state + tiny hash router
   // ---------------------------------------------------------------------
-  const state = { admin: null, onlineBooking: null, tours: [], bookings: [], bookingsFilter: '', busy: false,
+  const state = { admin: null, onlineBooking: null, tours: [], categories: [], bookings: [], bookingsFilter: '', busy: false,
                   hosts: [], applications: [], applicationsFilter: '', hostsFilter: '',
                   revisionsFilter: 'pending', proposalsFilter: '' };
   const app = document.getElementById('app');
@@ -94,6 +94,7 @@ import { html, toHtmlString } from '/assets/js/shared/html.js';
     const hash = location.hash.replace(/^#\/?/, '');
     if (!state.admin){ renderLogin(); return; }
     if (hash === '' || hash === 'tours') { renderList(); return; }
+    if (hash === 'tours/categories') { renderList('categories'); return; }
     if (hash === 'tours/new') { renderEditor(null); return; }
     if (hash === 'bookings') { renderBookings(); return; }
     if (hash === 'hosts') { renderHosts(); return; }
@@ -373,29 +374,63 @@ import { html, toHtmlString } from '/assets/js/shared/html.js';
   }
 
   // ---------------------------------------------------------------------
-  // Tour list
+  // Tour list + category management (two tabs)
   // ---------------------------------------------------------------------
-  async function renderList(){
+  async function renderList(activeTab){
+    activeTab = activeTab || 'list';
     app.innerHTML = shell('<div class="empty">در حال بارگذاری…</div>');
     bindLogout();
     try {
-      const data = await api('/admin/tours');
-      state.tours = data.tours;
+      const [toursData, catsData] = await Promise.all([api('/admin/tours'), api('/admin/categories')]);
+      state.tours = toursData.tours;
+      state.categories = catsData.categories || [];
     } catch(e){
       if (e.status === 401){ state.admin = null; renderLogin(); return; }
-      toast('بارگذاری تجربه‌ها ممکن نشد', true);
-      state.tours = [];
+      toast('بارگذاری ممکن نشد', true);
+      state.tours = []; state.categories = [];
+    }
+    paintTourTabs(activeTab);
+  }
+
+  function catSelectHtml(currentCatId){
+    const opts = '<option value="">' + esc('بدون دسته') + '</option>' +
+      state.categories.map(function(c){
+        return '<option value="' + esc(String(c.id)) + '"' + (c.id === currentCatId ? ' selected' : '') + '>' + esc(c.label) + '</option>';
+      }).join('');
+    return '<select class="inline-cat-sel" style="font-size:13px;max-width:140px;">' + opts + '</select>';
+  }
+
+  function paintTourTabs(activeTab){
+    const catCount = state.categories.length;
+    const tabs =
+      '<div class="admin-tabs">' +
+        '<a class="admin-tab' + (activeTab === 'list' ? ' is-on' : '') + '" href="#/tours">فهرست</a>' +
+        '<a class="admin-tab' + (activeTab === 'categories' ? ' is-on' : '') + '" href="#/tours/categories">دسته‌بندی‌ها' + (catCount ? ' <span class="badge-count">' + catCount + '</span>' : '') + '</a>' +
+      '</div>';
+
+    if (activeTab === 'categories'){
+      app.innerHTML = shell(
+        '<div class="list-head"><h1>تجربه‌ها</h1><a class="btn primary" href="#/tours/new">+ تجربهٔ جدید</a></div>' +
+        tabs + renderCatsTab()
+      );
+      bindLogout();
+      bindCatTab();
+      return;
     }
 
-    const rows = state.tours.map(function(t){
+    const rows = state.tours.map(function(t, i){
       const status = t.status || 'draft';
       return (
-        '<tr>' +
+        '<tr data-id="' + esc(t.id) + '" data-idx="' + i + '">' +
           '<td>' + esc(t.name) + '<div style="color:var(--ink-muted);font-size:12px;">' + esc(t.id) + '</div></td>' +
+          '<td>' + catSelectHtml(t.categoryId) + '</td>' +
+          '<td>' + (t.region ? esc(t.region) : '—') + '</td>' +
           '<td><span class="badge ' + esc(status) + '">' + esc(fa(status)) + '</span></td>' +
-          '<td>' + (t.featured ? '★' : '') + '</td>' +
+          '<td>' + (t.nextOpenDate ? esc(t.nextOpenDate) : '—') + '</td>' +
           '<td>' + (t.price != null ? Number(t.price).toLocaleString('en-US') : '—') + '</td>' +
           '<td><div class="row-actions">' +
+            '<button type="button" class="btn small ghost ord-up" title="بالاتر">↑</button>' +
+            '<button type="button" class="btn small ghost ord-dn" title="پایین‌تر">↓</button>' +
             '<a class="btn small ghost" href="#/tours/' + encodeURIComponent(t.id) + '/edit">ویرایش</a>' +
           '</div></td>' +
         '</tr>'
@@ -404,11 +439,136 @@ import { html, toHtmlString } from '/assets/js/shared/html.js';
 
     app.innerHTML = shell(
       '<div class="list-head"><h1>تجربه‌ها</h1><a class="btn primary" href="#/tours/new">+ تجربهٔ جدید</a></div>' +
+      tabs +
       (state.tours.length
-        ? '<table class="tours"><thead><tr><th>نام</th><th>وضعیت</th><th>ویژه</th><th>قیمت</th><th></th></tr></thead><tbody>' + rows + '</tbody></table>'
+        ? '<table class="tours"><thead><tr><th>نام</th><th>دسته</th><th>منطقه</th><th>وضعیت</th><th>اجرای بعدی</th><th>قیمت</th><th></th></tr></thead><tbody>' + rows + '</tbody></table>'
         : '<div class="empty">هنوز تجربه‌ای نیست. اولی را بسازید.</div>')
     );
     bindLogout();
+
+    // Inline category assignment
+    document.querySelectorAll('.inline-cat-sel').forEach(function(sel){
+      sel.addEventListener('change', async function(){
+        const tr = sel.closest('tr');
+        const id = tr.dataset.id;
+        const catId = sel.value ? Number(sel.value) : null;
+        try {
+          await api('/admin/tours/' + encodeURIComponent(id) + '/category', { method:'PUT', body:{ categoryId: catId } });
+          const t = state.tours.find(function(x){ return x.id === id; });
+          if (t) t.categoryId = catId;
+          toast('دسته ذخیره شد');
+        } catch(e){ toast('ذخیرهٔ دسته ممکن نشد', true); }
+      });
+    });
+
+    // Ordinal up/down
+    document.querySelectorAll('.ord-up, .ord-dn').forEach(function(btn){
+      btn.addEventListener('click', async function(){
+        const tr = btn.closest('tr');
+        const idx = Number(tr.dataset.idx);
+        const isUp = btn.classList.contains('ord-up');
+        const other = isUp ? idx - 1 : idx + 1;
+        if (other < 0 || other >= state.tours.length) return;
+        const ids = state.tours.map(function(t){ return t.id; });
+        ids.splice(other, 0, ids.splice(idx, 1)[0]);
+        try {
+          await api('/admin/tours/order', { method:'PUT', body:{ order: ids } });
+          state.tours.splice(other, 0, state.tours.splice(idx, 1)[0]);
+          paintTourTabs('list');
+        } catch(e){ toast('جابه‌جایی ممکن نشد', true); }
+      });
+    });
+  }
+
+  // ---- Categories tab ----
+  function renderCatsTab(){
+    if (!state.categories.length){
+      return '<div class="empty">هنوز دسته‌ای نیست.</div>' + newCatForm();
+    }
+    const rows = state.categories.map(function(c, i){
+      const count = state.tours.filter(function(t){ return t.categoryId === c.id; }).length;
+      return '<tr data-id="' + c.id + '" data-idx="' + i + '">' +
+        '<td><input class="cat-label" type="text" value="' + esc(c.label) + '" maxlength="40" style="width:150px"></td>' +
+        '<td><code>' + esc(c.slug) + '</code></td>' +
+        '<td><input class="cat-visible" type="checkbox"' + (c.visible ? ' checked' : '') + '></td>' +
+        '<td>' + count + '</td>' +
+        '<td><div class="row-actions">' +
+          '<button class="btn small ghost cat-up" title="بالاتر">↑</button>' +
+          '<button class="btn small ghost cat-dn" title="پایین‌تر">↓</button>' +
+          '<button class="btn small ghost cat-save">ذخیره</button>' +
+          '<button class="btn small ghost danger cat-del"' + (count > 0 ? ' disabled title="دسته‌ای که تجربه دارد حذف نمی‌شود"' : '') + '>حذف</button>' +
+        '</div></td>' +
+      '</tr>';
+    }).join('');
+    return '<table class="tours"><thead><tr><th>برچسب</th><th>slug</th><th>نمایش</th><th>تجربه‌ها</th><th></th></tr></thead><tbody>' + rows + '</tbody></table>' +
+      newCatForm();
+  }
+
+  function newCatForm(){
+    return '<div class="list-head" style="margin-top:24px;gap:12px;">' +
+      '<input id="newCatLabel" type="text" placeholder="برچسب دستهٔ جدید" maxlength="40" style="flex:1;min-width:120px;">' +
+      '<input id="newCatSlug" type="text" placeholder="slug (انگلیسی)" maxlength="60" dir="ltr" style="flex:1;min-width:120px;">' +
+      '<button class="btn primary" id="addCatBtn">+ دستهٔ جدید</button>' +
+    '</div>';
+  }
+
+  function bindCatTab(){
+    const tbody = document.querySelector('.tours tbody');
+    if (tbody){
+      tbody.querySelectorAll('tr').forEach(function(tr){
+        const id = Number(tr.dataset.id);
+        const idx = Number(tr.dataset.idx);
+        tr.querySelector('.cat-save').addEventListener('click', async function(){
+          const label = tr.querySelector('.cat-label').value.trim();
+          const visible = tr.querySelector('.cat-visible').checked;
+          try {
+            await api('/admin/categories/' + id, { method:'PUT', body:{ label: label, visible: visible } });
+            const c = state.categories.find(function(x){ return x.id === id; });
+            if (c){ c.label = label; c.visible = visible; }
+            toast('دسته ذخیره شد');
+            paintTourTabs('categories');
+          } catch(e){ toast('ذخیره ممکن نشد: ' + ((e.body && e.body.error) || ''), true); }
+        });
+        tr.querySelector('.cat-del').addEventListener('click', async function(){
+          if (!confirm('دسته حذف شود؟')) return;
+          try {
+            await api('/admin/categories/' + id, { method:'DELETE' });
+            state.categories.splice(idx, 1);
+            toast('دسته حذف شد');
+            paintTourTabs('categories');
+          } catch(e){ toast('حذف ممکن نشد', true); }
+        });
+        tr.querySelector('.cat-up').addEventListener('click', async function(){ await moveCat(idx, -1); });
+        tr.querySelector('.cat-dn').addEventListener('click', async function(){ await moveCat(idx, 1); });
+      });
+    }
+    document.getElementById('addCatBtn').addEventListener('click', async function(){
+      const label = document.getElementById('newCatLabel').value.trim();
+      const slug = document.getElementById('newCatSlug').value.trim();
+      if (!label || !slug){ toast('برچسب و slug لازم است', true); return; }
+      try {
+        const data = await api('/admin/categories', { method:'POST', body:{ label: label, slug: slug, visible: true } });
+        state.categories.push(data.category);
+        toast('دسته ساخته شد');
+        paintTourTabs('categories');
+      } catch(e){
+        const f = e.body && e.body.fields;
+        toast('ساخت ممکن نشد: ' + (f ? Object.keys(f).join(', ') : (e.body && e.body.error || '')), true);
+      }
+    });
+  }
+
+  async function moveCat(idx, dir){
+    const other = idx + dir;
+    if (other < 0 || other >= state.categories.length) return;
+    const ids = state.categories.map(function(c){ return c.id; });
+    ids.splice(other, 0, ids.splice(idx, 1)[0]);
+    try {
+      await api('/admin/categories/order', { method:'PUT', body:{ order: ids } });
+      state.categories.splice(other, 0, state.categories.splice(idx, 1)[0]);
+      state.categories.forEach(function(c, i){ c.sort_order = i; });
+      paintTourTabs('categories');
+    } catch(e){ toast('جابه‌جایی ممکن نشد', true); }
   }
 
   // ---------------------------------------------------------------------
@@ -484,8 +644,8 @@ import { html, toHtmlString } from '/assets/js/shared/html.js';
 
   function emptyTour(){
     return {
-      id: '', name: '', status: 'draft', featured: false, ordinal: 0,
-      subtitleEn: '', tags: '', duration: '', price: '', description: '', included: '',
+      id: '', name: '', status: 'draft', featured: false, held: false, ordinal: 0,
+      categoryId: null, subtitleEn: '', tags: '', duration: '', price: '', description: '', included: '',
       story: '', region: '', experienceType: '', level: '', bringList: '', seoDescription: '',
       photoPath: '', dayLabel: '', monthLabel: '',
       bookingMode: 'online', bookingUrl: '', bookingLabel: '', bookingNote: '',
@@ -524,6 +684,13 @@ import { html, toHtmlString } from '/assets/js/shared/html.js';
       }
     }
 
+    // Ensure categories are loaded for the category select.
+    if (!state.categories.length){
+      try {
+        const catData = await api('/admin/categories');
+        state.categories = catData.categories || [];
+      } catch(e){ state.categories = []; }
+    }
     const ed = { tour: tour, isNew: isNew };
     paintEditor(ed);
   }
@@ -578,6 +745,9 @@ import { html, toHtmlString } from '/assets/js/shared/html.js';
         '</div>' +
         '<div class="field checkline"><input type="checkbox" id="f_featured"' + (t.featured ? ' checked' : '') + '>' +
           '<label for="f_featured">ویژه (در صفحهٔ اول؛ روز و ماه روی کارت هم لازم است)</label></div>' +
+        '<div class="field checkline"><input type="checkbox" id="f_held"' + (t.held ? ' checked' : '') + '>' +
+          '<label for="f_held">برگزار شده — این تجربه منقضی یا تمام‌شده است و در بخش «تجربه‌های برگزارشده» نشان داده می‌شود.' +
+          ' <span class="muted">(این گزینه را فقط ادمین می‌تواند تغییر دهد؛ هرگز از روی تاریخ به‌صورت خودکار تعیین نمی‌شود.)</span></label></div>' +
         '<div class="field"><label>توضیح کوتاه</label><textarea id="f_description">' + esc(t.description) + '</textarea></div>' +
         '<div class="field"><label>گالری <span class="muted">(اولی = عکس اصلی بالای صفحهٔ تجربه؛ برای جابه‌جایی بکشید)</span></label><div id="galleryPanel">' +
         (ed.isNew
@@ -593,6 +763,12 @@ import { html, toHtmlString } from '/assets/js/shared/html.js';
           limitedField('نوع تجربه', 'f_experienceType', t.experienceType, 60) +
           limitedField('سطح', 'f_level', t.level, 60) +
         '</div>' +
+        '<div class="field"><label>دسته‌بندی</label><select id="f_categoryId">' +
+          '<option value="">— بدون دسته —</option>' +
+          state.categories.map(function(c){
+            return '<option value="' + esc(String(c.id)) + '"' + (c.id === t.categoryId ? ' selected' : '') + '>' + esc(c.label) + '</option>';
+          }).join('') +
+        '</select></div>' +
         limitedField('داستان', 'f_story', t.story, 1500, true) +
         '<h3 class="where" style="margin:8px 0 10px">هایلایت‌ها (هر کدام یک خط، با عکس اختیاری)</h3>' +
         '<div id="highlightsList"></div>' +
@@ -1253,6 +1429,8 @@ import { html, toHtmlString } from '/assets/js/shared/html.js';
       price: numOrNull('f_price'), tags: val('f_tags'), subtitleEn: val('f_subtitleEn'),
       dayLabel: val('f_dayLabel'), monthLabel: val('f_monthLabel'),
       photoPath: val('coverPath'), featured: document.getElementById('f_featured').checked,
+      held: !!(document.getElementById('f_held') && document.getElementById('f_held').checked),
+      categoryId: (function(){ var v = val('f_categoryId'); return v ? Number(v) : null; }()),
       description: val('f_description'), included: val('f_included'),
       story: val('f_story'), region: val('f_region'), experienceType: val('f_experienceType'),
       level: val('f_level'), bringList: val('f_bringList'), seoDescription: val('f_seoDescription'),
