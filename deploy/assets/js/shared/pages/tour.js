@@ -88,7 +88,7 @@ function titleBlock(page) {
     ['سطح', page.level]
   ].filter(([, v]) => v);
   return html`<section class="tp-sec tp-sec--head">
-    ${page.region || page.experienceType ? html`<div class="tp-tags">${regionStamp(page.region)}${page.experienceType ? html`<span class="ck-chip">${page.experienceType}</span>` : ''}</div>` : ''}
+    ${page.region || page.experienceType || page.category ? html`<div class="tp-tags">${regionStamp(page.region)}${page.category ? html`<a class="ck-chip ck-chip--link" href="/experiences?category=${encodeURIComponent(page.category.slug)}">${page.category.label}</a>` : (page.experienceType ? html`<span class="ck-chip">${page.experienceType}</span>` : '')}</div>` : ''}
     <h1 class="tp-title">${page.name}</h1>
     <p class="tp-pair">${pairing(lead ? lead.name : null, venue ? venue.name : null)}${venue && venue.region ? html`، ${venue.region}` : ''}${people ? html` · طراحی و هماهنگی: چکمه` : ''}</p>
     ${facts.length ? html`<div class="tp-facts">${facts.map(([k, v]) => html`<div class="tp-fact"><div class="tp-fact__k">${k}</div><div class="tp-fact__v">${v}</div></div>`)}</div>` : ''}

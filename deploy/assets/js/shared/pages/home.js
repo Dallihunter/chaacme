@@ -36,15 +36,26 @@ function hero(model, site) {
   </section>`;
 }
 
+function categoryChips(model) {
+  const cats = model.categories;
+  if (!cats || !cats.length) return null;
+  return html`<nav class="hm-cat-chips" aria-label="دسته‌بندی تجربه‌ها">
+    ${cats.map((c) => html`<a class="hm-chip" href="/experiences?category=${encodeURIComponent(c.slug)}">${c.label}</a>`)}
+  </nav>`;
+}
+
 // With open dated editions: «تجربه‌های پیش‌رو», soonest first. Without any: the published experiences, «تجربه‌ها»,
 // each saying the next date is still to come (and showing no price, which belongs to a bookable edition).
 function upcoming(model) {
+  const cats = categoryChips(model);
   if (model.upcoming.length) {
     return html`<section class="hm-sec hm-sec--first"><div class="ck-section-head"><h2>تجربه‌های پیش‌رو</h2><a href="/experiences">همهٔ تجربه‌ها</a></div>
+    ${cats}
     <div class="hm-grid">${model.upcoming.map((c) => experienceCard(c))}</div></section>`;
   }
   if (!model.experiences.length) return null;
   return html`<section class="hm-sec hm-sec--first"><div class="ck-section-head"><h2>تجربه‌ها</h2><a href="/experiences">همهٔ تجربه‌ها</a></div>
+    ${cats}
     <div class="hm-grid">${model.experiences.map((c) => experienceCard(c, { dateTbd: true }))}</div></section>`;
 }
 
